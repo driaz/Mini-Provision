@@ -1,0 +1,114 @@
+# silo.rules — pre-approved out-of-sandbox commands on the silo box.
+#
+# Lives at /Users/agent/.codex/rules/silo.rules. Placed by the owner.
+# Codex never edits it, and "always allow" is never accepted in a prompt.
+#
+# How matching works: each rule matches the start of the command, word by
+# word. When more than one rule matches, the strictest wins
+# (forbidden > prompt > allow). Anything that matches no rule still asks.
+#
+# This file applies to every repo on the box, not only Heckle.
+
+# --- Local git writes -----------------------------------------------------
+
+prefix_rule(
+    pattern = ["git", ["add", "commit", "checkout", "branch"]],
+    decision = "allow",
+    justification = "Local git writes on the agent's own branches.",
+    match = [
+        "git add -A",
+        "git commit -m message",
+        "git checkout -b codex/feel-63",
+        "git branch -d codex/old",
+    ],
+    not_match = [
+        "git -C /tmp add .",
+        "git config user.name someone",
+        "git remote add other git@github.com:someone/repo.git",
+    ],
+)
+
+# --- Git over the network: origin only ------------------------------------
+
+prefix_rule(
+    pattern = ["git", ["fetch", "pull"], "origin"],
+    decision = "allow",
+    justification = "Fetch and pull from origin only.",
+    match = [
+        "git fetch origin",
+        "git pull origin main",
+    ],
+    not_match = [
+        "git fetch",
+        "git pull",
+        "git fetch git@github.com:someone/repo.git",
+    ],
+)
+
+prefix_rule(
+    pattern = ["git", "push", "origin"],
+    decision = "allow",
+    justification = "Push the agent's own branch to origin.",
+    match = ["git push origin codex/feel-63"],
+    not_match = ["git push", "git push other codex/feel-63"],
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["-u", "--set-upstream"], "origin"],
+    decision = "allow",
+    justification = "First push of a new branch to origin.",
+    match = ["git push -u origin codex/feel-63"],
+    not_match = ["git push -u other codex/feel-63"],
+)
+
+# Refused outright when the flag comes straight after "push". A flag placed
+# later in the command is not caught here; the GitHub ruleset on main is
+# what stops a force push or a delete there.
+prefix_rule(
+    pattern = ["git", "push", [
+        "--force", "-f", "--force-with-lease", "--delete", "-d",
+        "--mirror", "--all", "--tags",
+    ]],
+    decision = "forbidden",
+    justification = "No force pushes or remote deletes from the box. Use: git push origin <your branch>",
+    match = ["git push --force origin codex/feel-63", "git push -f"],
+)
+
+# --- Project scripts ------------------------------------------------------
+# These run whatever the script contains at that moment. A change to either
+# file on a branch is something to read in the pull request, not skim.
+
+prefix_rule(
+    pattern = ["./tools/dev.sh"],
+    decision = "allow",
+    justification = "Dev server, started only through the wrapper.",
+    match = ["./tools/dev.sh"],
+    not_match = ["bash tools/dev.sh", "npm run dev"],
+)
+
+prefix_rule(
+    pattern = ["./tools/blender.sh"],
+    decision = "allow",
+    justification = "Headless Blender, only through the wrapper.",
+    match = ["./tools/blender.sh rusty"],
+    not_match = ["blender -b", "bash tools/blender.sh rusty"],
+)
+
+# --- Stays ask-tier, even if an allow is ever accepted by mistake ----------
+
+prefix_rule(
+    pattern = ["npm", ["install", "i", "add", "ci", "update", "uninstall", "remove", "exec"]],
+    decision = "prompt",
+    justification = "Installs and package changes always ask.",
+    match = ["npm install", "npm i three", "npm ci"],
+)
+
+prefix_rule(
+    pattern = ["npx"],
+    decision = "prompt",
+    justification = "npx can download and run a package. Always ask.",
+)
+
+# Not on the list on purpose: "open". Rules match whole words only, so the
+# only way to cover a page address that changes is to allow every "open"
+# command, and that would also open any app, file or site without asking.
